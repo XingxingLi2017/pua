@@ -1,0 +1,55 @@
+{
+  "description": "PUA hooks for GitHub Copilot CLI on native Windows. Template: replace __PUA_PLUGIN_ROOT__ with the plugin root before installing into ~/.copilot/hooks/hooks.json. Registered buckets mirror the installed runtime config; pua-turn-reset runs once per user turn instead of after every tool call to avoid hot-path cost.",
+  "hooks": {
+    "sessionStart": [
+      {
+        "matcher": "startup|resume|new",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"__PUA_PLUGIN_ROOT__\\hooks\\copilot-windows\\scripts\\pua-session-start.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "preCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"__PUA_PLUGIN_ROOT__\\hooks\\copilot-windows\\scripts\\pua-pre-compact.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "userPromptSubmitted": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"__PUA_PLUGIN_ROOT__\\hooks\\copilot-windows\\scripts\\pua-user-prompt.js\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node \"__PUA_PLUGIN_ROOT__\\hooks\\copilot-windows\\scripts\\pua-turn-reset.js\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"__PUA_PLUGIN_ROOT__\\hooks\\copilot-windows\\scripts\\pua-post-tool-failure.js\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -54,7 +54,7 @@ license: MIT
 4. `references/methodology-{company}.md` — 当前味道对应的方法论行为约束。可用：`alibaba` / `bytedance` / `huawei` / `tencent` / `meituan` / `pinduoduo` / `baidu` / `netflix` / `apple`(Jobs味) / `tesla`(Musk味) / `amazon` / `microsoft` / `jd` / `xiaomi` / `ding`。味道决定旁白风格，方法论决定行为约束——两层同时加载。
 5. `references/de-escalation-protocol.md` — 突破奖励 + 深层换框协议。**L2+ 需要换框时读；收到 `[PUA 突破 ✨]` 后先核对当前子目标验收，真正突破才降压。**
 
-**失败计数持久化**：真实安装的 PreCompact hook（命令钩子）只把带时间戳的最小工具失败观察和压力等级存入 `~/.pua/runtime-state/<session+cwd 哈希>.json`（`PUA_STATE_DIR` 可指定隔离状态目录）；SessionStart 只在相同 session_id 且实际工作目录匹配时恢复这些数值，不恢复完整任务、验收、锁定味道、完整 skill 或跨新会话语义，也不写 builder-journal、error_history 或 memory/evolution.md。复杂任务语义由对话内 `[PUA-CHECKPOINT]` 保存；hook 通知只是待核对的观察，不当自动任务失败计数，恢复前核对任务身份与验收。独立技能或 ChatGPT 没有这些 hook，只用检查点。安装了 `pua:pro` 才使用其中的压缩保护扩展。
+**失败计数持久化**：真实安装的 PreCompact hook（命令钩子）只把带时间戳的最小工具失败观察和压力等级存入 `~/.pua/runtime-state/<session+cwd 哈希>.json`（`PUA_STATE_DIR` 可指定隔离状态目录）；SessionStart 只在相同 session_id 且实际工作目录匹配时恢复这些数值，不恢复完整任务、验收、锁定味道、完整 skill 或跨新会话语义，也不写 builder-journal、error_history 或 memory/evolution.md。复杂任务语义由对话内 `[PUA-CHECKPOINT]` 保存；hook 通知只是待核对的观察，不当自动任务失败计数，恢复前核对任务身份与验收。独立技能或 ChatGPT 没有这些 hook，只用检查点。安装了 `pua:pro` 才使用其中的压缩保护扩展（使用 `~/.pua/builder-journal.md` 时，SessionStart hook 同样仅在 journal 的 `session_id` 与当前会话一致时自动恢复）。
 
 ---
 

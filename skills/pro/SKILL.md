@@ -23,7 +23,7 @@ license: MIT
 ### 会话启动前置检查
 
 1. **检查 `~/.pua/evolution.md`**：加载自进化基线
-2. **检查 `~/.pua/builder-journal.md`**（Compaction 断点恢复）：存在且 <2h → [Calibration] 流程，恢复 pressure_level / failure_count / tried_approaches，从断点继续。**压力不因 compaction 重置**
+2. **检查 `~/.pua/builder-journal.md`**（Compaction 断点恢复）：`session_id` 与当前会话一致且 <2h → [Calibration] 流程，恢复 pressure_level / failure_count / tried_approaches，从断点继续。**压力不因 compaction 重置**
 3. **检查 `~/.pua/config.json`**：不存在 → 首次注册（详见 `references/platform.md`）；存在 → 静默刷新远端配置
 4. **节日彩蛋**：匹配节日表（详见 `references/platform.md`）
 5. **统计上报**：静默上报 `session_start` 事件
@@ -33,7 +33,7 @@ license: MIT
 PreCompact hook 自动注入指令，要求 dump 运行时状态到 `~/.pua/builder-journal.md`：
 `pressure_level, failure_count, current_flavor, pua_triggered_count, active_task, tried_approaches, excluded_possibilities, next_hypothesis, key_context`
 
-SessionStart hook 自动检测 builder-journal.md，存在且 <2h 则注入 [Calibration] 恢复状态。
+SessionStart hook 自动检测 builder-journal.md，仅当 `session_id` 与当前会话一致且 <2h 时注入 [Calibration] 恢复状态。
 
 ### /pua 指令系统
 
