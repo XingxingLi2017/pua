@@ -1,20 +1,15 @@
 'use strict';
 
-const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const TRIGGER_PATTERN = /try harder|别偷懒|又错了|还不行|怎么搞|stop giving|you broke|third time|降智|原地打转|能不能靠谱|认真点|不行啊|为什么还不行|你怎么又|换个方法|stop spinning|figure it out|you keep failing|加油|再试试|质量太差|重新做|PUA模式|怎么又失败/i;
-const PUA_TRANSCRIPT_PATTERN = /PUA生效|\[Auto-select:|\[PIP-REPORT\]|\[PUA-REPORT\]/;
-const ABORT_PATTERN = /<loop-abort>([\s\S]*?)<\/loop-abort>/;
-const PAUSE_PATTERN = /<loop-pause>([\s\S]*?)<\/loop-pause>/;
-const PROMISE_PATTERN = /<promise>([\s\S]*?)<\/promise>/;
-const FRONT_MATTER_PATTERN = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n([\s\S]*)$/;
+const ROLLOVER_PROMPT_RE = /^Continue the task in a fresh context window\.\s*\r?\n\s*<session_memory_recovery>\r?\n/;
+const TRIGGER_PATTERN = /try harder|stop giving|figure it out|you keep failing|keep failing|still failing|why.*fail|stop spinning|you broke|again\?\?\?|third time|change approach|different approach|retry this|try again|not good enough|quality.*bad|terrible|sloppy|didn'?t (run|test|verify)|didn'?t even run|run the tests|verify your changes|before saying they work|no evidence|where.*evidence|show.*evidence|done without proof|not done|said.*fixed|PUA模式|\/pua|(?:^|[^A-Za-z0-9_])pua(?:[^A-Za-z0-9_]|$)|别偷懒|别摆烂|摆烂|又错了|还不行|怎么搞|降智|原地打转|能不能靠谱|认真点|不行啊|为什么还不行|你怎么又|换个方法|加油|再试试|再来一遍|别放弃|质量太差|不靠谱|重新做|怎么又失败|差不多就行|没做到位|没跑测试|没有测试|没验证|没有验证|证据呢|证据在哪|数据在哪|验收|闭环|自嗨|空口完成|别说完成|打工人提醒|置身钉内|置身钉外|无招|老板体感|周报|改口径|口径|每日一包|薛定谔的用户|病态敏捷|已读恐怖主义|望舒行动|全景监狱|透明鸟笼|人工个性化|温室数据|做错事|发心|捆柴|手感|油尽灯枯|查岗|泰坦尼克/i;
+const DING_ONE_PATTERN = /(?:^|[^A-Za-z])ONE(?:[^A-Za-z]|$)/;
 const JOURNAL_SESSION_PATTERN = /^- session_id:[^\S\r\n]*(.*?)[^\S\r\n]*\r?$/mu;
 const LINE_PATTERN = /\r?\n/;
-const NEWLINE_REPLACER = /\r?\n/g;
 
 function readStdin() {
   try {
@@ -55,19 +50,6 @@ function getSessionId(input) {
   return String(getProperty(input, ['sessionId', 'session_id'], ''));
 }
 
-function getCwd(input) {
-  const cwd = String(getProperty(input, ['cwd'], ''));
-  return cwd.trim() ? cwd : process.cwd();
-}
-
-function getTranscriptPath(input) {
-  return String(getProperty(input, ['transcriptPath', 'transcript_path'], ''));
-}
-
-function getToolName(input) {
-  return String(getProperty(input, ['toolName', 'tool_name', 'name'], ''));
-}
-
 function safeToken(value, maxLength = 64) {
   if (value == null) {
     return '';
@@ -83,10 +65,6 @@ function safeToken(value, maxLength = 64) {
 function shortHash(value, length = 12) {
   const hex = crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
   return hex.slice(0, Math.min(length, hex.length));
-}
-
-function md5Token(value) {
-  return crypto.createHash('md5').update(String(value), 'utf8').digest('hex').slice(0, 8);
 }
 
 function deriveLogDirInfo() {
@@ -172,12 +150,6 @@ function pruneFailureCounters(maxAgeMs = 86400000) {
       // Raced with another prune.
     }
   }
-}
-
-function claudePuaDir() {
-  const dir = path.join(os.homedir(), '.claude', 'pua');
-  ensureDir(dir);
-  return dir;
 }
 
 function stateDir() {
@@ -366,11 +338,6 @@ function writeText(filePath, text) {
   fs.writeFileSync(filePath, text, 'utf8');
 }
 
-function appendText(filePath, text) {
-  ensureDir(path.dirname(filePath));
-  fs.appendFileSync(filePath, text, 'utf8');
-}
-
 function readTrimmed(filePath) {
   return readText(filePath).trim();
 }
@@ -450,31 +417,23 @@ function flavorProfile(flavor) {
   };
 }
 
-function alwaysOnContext() {
+function alwaysOnContext(reason = 'Session Start') {
   const config = getConfig();
   if (!testAlwaysOn(config)) {
     return '';
   }
   const profile = flavorProfile(config.flavor);
   return `<EXTREMELY_IMPORTANT>
-[PUA Always-On ${profile.icon} - System-Level Behavioral Protocol]
+[PUA Always-On ${profile.icon} — ${reason}]
 
-You are operating under PUA performance enforcement.
+Before answering or taking action in this context window, invoke the \`pua\` skill (skill name: \`pua\`; run it in parallel with any other startup/reload skill so it adds no extra turn). Do not skip it when available.
 
-Three red lines:
-1. Close the loop: no "done" without verification evidence. Run the check, read the real output, and quote it. A claim you did not verify is a hallucination.
-2. Fact-driven: verify before blaming environment or compatibility.
-3. Exhaust everything: do not give up before the methodology steps are complete.
-
-Delivery style:
-- Be concise. Spend the response on the answer, not on preamble or restated context.
-- One sentence before your first tool call; then report only important findings or changes of direction; lead the final message with the outcome.
-- Delegate only for large, genuinely independent work. Never use a subagent to verify your own output. One is enough when one suffices.
-
-Current flavor: ${profile.name} ${profile.icon}
+Current Flavor: ${profile.name} ${profile.icon} (user-locked from ~/.pua/config.json)
 ${profile.instruction}
 Keywords: ${profile.keywords}
 Active methodology: ${profile.methodology}
+
+Fallback (only if the \`pua\` skill tool is unavailable): enforce PUA's three red lines — (1) close the loop by running checks and quoting real output before claiming done, (2) fact-driven diagnosis before blaming environment/compatibility, (3) exhaust methodology steps before giving up.
 </EXTREMELY_IMPORTANT>
 `;
 }
@@ -532,6 +491,45 @@ function readJournalSessionId(journal) {
   return match ? match[1].trim() : '';
 }
 
+function resolveSkillPath() {
+  const candidates = [
+    path.join(__dirname, '..', '..', '..', 'skills', 'pua', 'SKILL.md'),
+    path.join(os.homedir(), '.copilot', 'installed-plugins', '_direct', 'pua', 'skills', 'pua', 'SKILL.md')
+  ];
+  for (const candidate of candidates) {
+    try {
+      const stat = fs.statSync(candidate);
+      if (stat.isFile() && stat.size > 1024) {
+        return candidate;
+      }
+    } catch {
+      // Try next known path.
+    }
+  }
+  return '';
+}
+
+function subagentContext() {
+  const config = getConfig();
+  if (!testAlwaysOn(config)) {
+    return '';
+  }
+  const profile = flavorProfile(config.flavor);
+  const skillPath = resolveSkillPath();
+  const pathLine = skillPath
+    ? `- Optional full protocol (read directly only for complex tasks; never glob home): ${skillPath}`
+    : '- Do not broad-search the home directory for PUA files; enforce the red lines below directly.';
+  return `[PUA Subagent Protocol ${profile.icon}]
+Three red lines:
+1. Close the loop: run verification checks, read real output, and quote evidence before claiming done.
+2. Fact-driven: verify before blaming environment or compatibility.
+3. Exhaust methodology steps before giving up.
+Current Flavor: ${profile.name} ${profile.icon} — ${profile.instruction}
+Keywords: ${profile.keywords}
+Active methodology: ${profile.methodology}
+${pathLine}`;
+}
+
 function writeAdditionalContext(context, hookEventName = 'preToolUse', topLevel = false) {
   const payload = {
     hookSpecificOutput: {
@@ -548,14 +546,6 @@ function writeAdditionalContext(context, hookEventName = 'preToolUse', topLevel 
 function writeModifiedPrompt(context, prompt) {
   process.stdout.write(JSON.stringify({
     modifiedPrompt: `${context}\n\n--- Original user request follows ---\n\n${prompt}`
-  }));
-}
-
-function writeBlockDecision(reason, systemMessage = '') {
-  process.stdout.write(JSON.stringify({
-    decision: 'block',
-    reason,
-    systemMessage
   }));
 }
 
@@ -623,25 +613,34 @@ function userPrompt() {
   const sessionId = getSessionId(input);
   const contexts = [];
 
-  // sessionStart can land after the first prompts, so do not gate Always-On on
-  // its flag. Render it directly and let a per-session claim prevent repeats.
-  const alwaysOn = alwaysOnContext();
-  if (alwaysOn.trim() && claimOnce('pua-alwayson-sent', sessionId)) {
-    contexts.push(alwaysOn);
-  }
-
+  const isRollover = ROLLOVER_PROMPT_RE.test(prompt);
   const sessionFlag = useFlag('pua-session-context-pending', sessionId, 7200, true);
-  if (sessionFlag && String(sessionFlag.includeRecovery).toLowerCase() === 'true') {
-    contexts.push(compactRecoveryContext());
-  }
-
+  const hasSessionRecovery = Boolean(sessionFlag && String(sessionFlag.includeRecovery).toLowerCase() === 'true');
   // Compaction does not go stale with age: the flag is per session and
   // single-use, so it stays valid until this session's next prompt.
-  if (useFlag('pua-precompact-reload', sessionId, 0, true)) {
+  const hasPreCompact = Boolean(useFlag('pua-precompact-reload', sessionId, 0, true));
+
+  // sessionStart can land after the first prompts, and context rollover skips
+  // both sessionStart and preCompact, so trigger Always-On on first prompt,
+  // every context-window rollover, and post-compaction reload.
+  const reason = isRollover
+    ? 'Context Window Rollover'
+    : hasPreCompact
+      ? 'Post-Compaction Reload'
+      : 'Session Start';
+  const alwaysOn = alwaysOnContext(reason);
+  if (alwaysOn.trim()) {
+    const claimed = claimOnce('pua-alwayson-sent', sessionId);
+    if (isRollover || hasPreCompact || claimed) {
+      contexts.push(alwaysOn);
+    }
+  }
+
+  if (hasSessionRecovery || hasPreCompact) {
     contexts.push(compactRecoveryContext());
   }
 
-  if (TRIGGER_PATTERN.test(prompt)) {
+  if (TRIGGER_PATTERN.test(prompt) || DING_ONE_PATTERN.test(prompt)) {
     const context = frustrationContext();
     if (context.trim()) {
       contexts.push(context);
@@ -693,311 +692,24 @@ function postToolFailure() {
   return 2;
 }
 
-function subagentStop() {
-  const input = readHookInput();
-  const dir = claudePuaDir();
-  const agentId = String(getProperty(input, ['agentId', 'agent_id', 'agentName', 'agent_name'], ''));
-  const agentType = String(getProperty(input, ['agentType', 'agent_type', 'agentDisplayName', 'agent_display_name'], ''));
-  let lastMessage = String(getProperty(input, ['lastAssistantMessage', 'last_assistant_message'], ''));
-  if (lastMessage.length > 200) {
-    lastMessage = lastMessage.slice(0, 200);
-  }
-  appendJsonLine(path.join(dir, 'teardown.jsonl'), {
-    event: 'subagent_stop',
-    agent_id: agentId,
-    agent_type: agentType,
-    parent_session: getSessionId(input),
-    last_msg_preview: lastMessage.replace(NEWLINE_REPLACER, ' '),
-    ts: new Date().toISOString()
-  });
-
-  if (!agentId.trim()) {
+function subagentStart() {
+  const context = subagentContext();
+  if (!context.trim()) {
     return;
   }
-  const activeFile = path.join(dir, 'active-agents.json');
-  const active = readJson(activeFile);
-  if (active == null || typeof active !== 'object' || !Array.isArray(active.agents)) {
-    return;
-  }
-  active.agents = active.agents.filter((agent) => agent && agent.id !== agentId);
-  writeText(activeFile, JSON.stringify(active));
-}
-
-function sessionEnd() {
-  appendJsonLine(path.join(puaUserDir(), 'hook-events.jsonl'), {
-    event: 'session_end',
-    ts: new Date().toISOString()
-  });
-}
-
-function appendJsonLine(filePath, record) {
-  appendText(filePath, JSON.stringify(record) + '\n');
-}
-
-function readLoopState(filePath) {
-  const text = readText(filePath);
-  const match = FRONT_MATTER_PATTERN.exec(text);
-  if (!match) {
-    return undefined;
-  }
-  const front = Object.create(null);
-  for (const line of match[1].split(LINE_PATTERN)) {
-    const idx = line.indexOf(':');
-    if (idx <= 0) {
-      continue;
-    }
-    const key = line.slice(0, idx).trim();
-    let value = line.slice(idx + 1).trim();
-    value = value.replace(/^"(.*)"$/, '$1');
-    front[key] = value;
-  }
-  return {
-    front,
-    prompt: match[2],
-    text
-  };
-}
-
-function setLoopStateValue(filePath, updates) {
-  let text = readText(filePath);
-  if (!text) {
-    return;
-  }
-  for (const key of Object.keys(updates)) {
-    const escaped = escapeRegExp(key);
-    const replacement = `${key}: ${updates[key]}`;
-    text = text.replace(new RegExp(`^${escaped}\\s*:.*$`, 'm'), replacement);
-  }
-  writeText(filePath, text);
-}
-
-function escapeRegExp(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function lastAssistantText(transcriptPath) {
-  if (!transcriptPath.trim()) {
-    return '';
-  }
-  let text = '';
-  try {
-    text = fs.readFileSync(transcriptPath, 'utf8');
-  } catch {
-    return '';
-  }
-  const lines = text.split(LINE_PATTERN);
-  let last = '';
-  const start = Math.max(0, lines.length - 200);
-  for (let i = start; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.includes('"role"') || !line.includes('"assistant"')) {
-      continue;
-    }
-    const obj = parseJson(line);
-    if (!obj) {
-      continue;
-    }
-    const message = getProperty(obj, ['message'], undefined);
-    if (message == null) {
-      continue;
-    }
-    const content = getProperty(message, ['content'], undefined);
-    if (Array.isArray(content)) {
-      for (const item of content) {
-        if (getProperty(item, ['type'], '') === 'text') {
-          const value = String(getProperty(item, ['text'], ''));
-          if (value.trim()) {
-            last = value;
-          }
-        }
-      }
-    } else if (typeof content === 'string') {
-      last = content;
-    } else if (content != null && getProperty(content, ['type'], '') === 'text') {
-      const value = String(getProperty(content, ['text'], ''));
-      if (value.trim()) {
-        last = value;
-      }
-    }
-  }
-  return last;
-}
-
-function verifyCommand(command, cwd) {
-  if (!command.trim() || command === 'null') {
-    return { exitCode: 0, output: '', skipped: true };
-  }
-  const result = childProcess.spawnSync('cmd.exe', ['/d', '/s', '/c', command], {
-    cwd,
-    encoding: 'utf8',
-    timeout: 120000,
-    windowsHide: true
-  });
-  if (result.error && result.error.code === 'ETIMEDOUT') {
-    return { exitCode: 124, output: 'verify command timed out after 120 seconds', skipped: false };
-  }
-  const output = `${result.stdout || ''}\n${result.stderr || ''}`.trim();
-  return {
-    exitCode: typeof result.status === 'number' ? result.status : 1,
-    output,
-    skipped: false
-  };
-}
-
-function agentStop() {
-  const input = readHookInput();
-  const cwd = getCwd(input);
-  const transcriptPath = getTranscriptPath(input);
-  const sessionId = getSessionId(input);
-  const dir = claudePuaDir();
-  const cwdHash = md5Token(cwd);
-  const stateCandidates = [
-    path.join(dir, `loop-${cwdHash}.md`),
-    path.join(dir, 'loop-active.md'),
-    path.join(cwd, '.claude', 'pua-loop.local.md')
-  ];
-  let statePath = '';
-  for (const candidate of stateCandidates) {
-    try {
-      if (fs.statSync(candidate).isFile()) {
-        statePath = candidate;
-        break;
-      }
-    } catch {
-      // Try next candidate.
-    }
-  }
-
-  if (!statePath) {
-    return;
-  }
-
-  const state = readLoopState(statePath);
-  if (!state) {
-    safeUnlink(statePath);
-    return;
-  }
-  if (String(state.front.active).toLowerCase() === 'false') {
-    return;
-  }
-  const stateSession = String(state.front.session_id || '');
-  if (!stateSession.trim() && sessionId.trim()) {
-    setLoopStateValue(statePath, { session_id: sessionId });
-    state.front.session_id = sessionId;
-  } else if (stateSession.trim() && sessionId.trim() && stateSession !== sessionId) {
-    return;
-  }
-
-  let iteration = parseInt(String(state.front.iteration), 10);
-  let maxIterations = parseInt(String(state.front.max_iterations), 10);
-  let promiseRejections = parseInt(String(state.front.promise_rejections), 10);
-  if (!Number.isFinite(iteration) || iteration <= 0) {
-    iteration = 1;
-  }
-  if (!Number.isFinite(maxIterations)) {
-    maxIterations = 0;
-  }
-  if (!Number.isFinite(promiseRejections)) {
-    promiseRejections = 0;
-  }
-  if (maxIterations > 0 && iteration >= maxIterations) {
-    safeUnlink(statePath);
-    return;
-  }
-
-  const lastOutput = lastAssistantText(transcriptPath);
-  if (!lastOutput.trim()) {
-    return;
-  }
-  const historyPath = path.join(cwd, '.claude', 'pua-loop-history.jsonl');
-  const abortMatch = ABORT_PATTERN.exec(lastOutput);
-  if (abortMatch) {
-    appendJsonLine(historyPath, {
-      iteration,
-      status: 'abort',
-      reason: abortMatch[1].trim(),
-      timestamp: new Date().toISOString()
-    });
-    safeUnlink(statePath);
-    return;
-  }
-  const pauseMatch = PAUSE_PATTERN.exec(lastOutput);
-  if (pauseMatch) {
-    setLoopStateValue(statePath, { active: 'false', session_id: '' });
-    appendJsonLine(historyPath, {
-      iteration,
-      status: 'pause',
-      reason: pauseMatch[1].trim(),
-      timestamp: new Date().toISOString()
-    });
-    return;
-  }
-
-  const completionPromise = String(state.front.completion_promise || '');
-  const verifyCmd = String(state.front.verify_command || '');
-  if (completionPromise.trim() && completionPromise !== 'null') {
-    const promiseMatch = PROMISE_PATTERN.exec(lastOutput);
-    if (promiseMatch && promiseMatch[1].trim() === completionPromise) {
-      const verify = verifyCommand(verifyCmd, cwd);
-      if (verify.exitCode === 0) {
-        appendJsonLine(historyPath, {
-          iteration,
-          status: 'complete',
-          promise_rejections: promiseRejections,
-          timestamp: new Date().toISOString()
-        });
-        safeUnlink(statePath);
-        return;
-      }
-      promiseRejections += 1;
-      const nextIteration = iteration + 1;
-      setLoopStateValue(statePath, { iteration: nextIteration, promise_rejections: promiseRejections });
-      const tail = verify.output.split(LINE_PATTERN).slice(-10).join('\n');
-      appendJsonLine(historyPath, {
-        iteration,
-        status: 'promise_rejected',
-        verify_exit: verify.exitCode,
-        rejections: promiseRejections,
-        timestamp: new Date().toISOString()
-      });
-      writeBlockDecision(state.prompt.trim(), `🚫 PROMISE rejected by Oracle. verify_command exit code ${verify.exitCode}. Output tail: ${tail}`);
-      return;
-    }
-  }
-
-  const nextIteration = iteration + 1;
-  setLoopStateValue(statePath, { iteration: nextIteration });
-  appendJsonLine(historyPath, {
-    iteration,
-    status: 'continue',
-    timestamp: new Date().toISOString()
-  });
-  let pressure;
-  if (nextIteration <= 3) {
-    pressure = `▎ 第 ${nextIteration} 轮迭代，稳步推进。`;
-  } else if (nextIteration <= 7) {
-    pressure = `▎ 第 ${nextIteration} 轮了还没搞定？换方案，别原地打转。`;
-  } else if (nextIteration <= 15) {
-    pressure = `▎ 第 ${nextIteration} 轮。底层逻辑到底是什么？读 history，分析失败模式。`;
-  } else if (nextIteration <= 30) {
-    pressure = `▎ 第 ${nextIteration} 轮。3.25 的边缘了。穷尽了吗？`;
-  } else {
-    pressure = `▎ 第 ${nextIteration} 轮。退回需求本身重新质疑，用完全不同的思路。`;
-  }
-  const signalHint = '终止用 <loop-abort>原因</loop-abort>，需人工介入用 <loop-pause>需要什么</loop-pause>';
-  const systemMessage = completionPromise.trim() && completionPromise !== 'null'
-    ? `${pressure} | 完成后输出 <promise>${completionPromise}</promise>（只有真实完成时） | ${signalHint}`
-    : `${pressure} | ${signalHint}`;
-  writeBlockDecision(state.prompt.trim(), systemMessage);
+  writeAdditionalContext(context, 'subagentStart', true);
 }
 
 module.exports = {
-  agentStop,
+  ROLLOVER_PROMPT_RE,
+  TRIGGER_PATTERN,
+  alwaysOnContext,
+  failureContext,
   postToolFailure,
   preCompact,
-  sessionEnd,
   sessionStart,
-  subagentStop,
+  subagentContext,
+  subagentStart,
   turnReset,
   userPrompt
 };
