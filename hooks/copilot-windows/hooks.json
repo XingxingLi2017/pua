@@ -50,6 +50,17 @@
           }
         ]
       }
+    ],
+    "subagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"__PUA_PLUGIN_ROOT__\\hooks\\copilot-windows\\scripts\\pua-subagent-start.js\"",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }
